@@ -43,11 +43,11 @@ paths:
 
         Without `path`, the directory is the root directory.
 
-        ### Paging
+        ### Pagination
 
-        Lists are paged. Pass `next_cursor` from a response as `cursor` to get the next page, with the same filters. The last page has `next_cursor: null`. Items added while you page don't shift later pages.
+        List endpoints return results in pages. Pass `next_cursor` from a response as `cursor` to get the next page, with the same filters. The last page has `next_cursor: null`. Items added while you page don't shift later pages.
 
-        Files are ordered by name, then ID. The order ignores letter case: `apple`, `Banner`, `banner2`, `Zebra`. Names that differ only in letter case, such as `Logo` and `logo`, are ordered by ID.
+        The API orders files by name, then ID. The order ignores letter case: `apple`, `Banner`, `banner2`, `Zebra`. For names that differ only in letter case, such as `Logo` and `logo`, the API orders by ID.
 
         Only the first page (a request without `cursor`) contains `total`, the number of all matches for the filters. Later pages have `total: null`. To keep the total, store it from the first page.
 
@@ -55,19 +55,19 @@ paths:
 
         Rate limits apply per project. A request must pass all the limits of its group.
 
-        - **Reads:** 20 per second and 600 per minute. All `GET` requests share this limit.
-        - **Recursive calls:** 2 per second and 60 per minute, in addition to the read limits. Recursive calls are requests with `recursive=true`, or with `name` and without `recursive=false`.
+        - **Reads**: 20 per second and 600 per minute. All `GET` requests share this limit.
+        - **Recursive calls**: 2 per second and 60 per minute, in addition to the read limits. Recursive calls are requests with `recursive=true`, or with `name` and without `recursive=false`.
 
         ### Authorization
 
-        - **Access type:** Private access
-        - **Permission required:** Assets → Get file list
+        - **Access type**: private access
+        - **Permission required**: Assets > Get file list
       parameters:
         - $ref: '#/components/parameters/ProjectToken'
         - name: path
           in: query
           description: |
-            The directory as a slash-separated path, such as `/Figma/Banners`. `/` is the root directory. Each part must match a directory name exactly, and matching is case-sensitive. Empty parts are ignored, so `Figma/Banners/` is the same directory. Returns `400` if a directory in the path doesn't exist.
+            The directory as a slash-separated path, such as `/Figma/Banners`. `/` is the root directory. Each part must match a directory name exactly, and matching is case-sensitive. The API ignores empty parts, so `Figma/Banners/` is the same directory. Returns `400` if a directory in the path doesn't exist.
           schema:
             type: string
           example: /Figma/Banners
@@ -143,8 +143,8 @@ paths:
 
         ### Authorization
 
-        - **Access type:** Private access
-        - **Permission required:** Assets → Create file
+        - **Access type**: private access
+        - **Permission required**: Assets > Create file
       parameters:
         - $ref: '#/components/parameters/ProjectToken'
       requestBody:
@@ -205,8 +205,8 @@ paths:
 
         ### Authorization
 
-        - **Access type:** Private access
-        - **Permission required:** Assets → Get file
+        - **Access type**: private access
+        - **Permission required**: Assets > Get file
       parameters:
         - $ref: '#/components/parameters/ProjectToken'
         - $ref: '#/components/parameters/FileId'
@@ -239,8 +239,8 @@ paths:
 
         ### Authorization
 
-        - **Access type:** Private access
-        - **Permission required:** Assets → Update file
+        - **Access type**: private access
+        - **Permission required**: Assets > Update file
       parameters:
         - $ref: '#/components/parameters/ProjectToken'
         - $ref: '#/components/parameters/FileId'
@@ -390,7 +390,7 @@ components:
         archived:
           type: boolean
           description: |
-            The file's own flag. A file in an archived directory isn't archived itself, so this stays `false`, although the file manager in the application shows such a file as archived.
+            The file's own flag. A file in an archived directory isn't archived itself, so this stays `false`. The file manager in the application still shows such a file as archived.
         created:
           type: number
           description: Unix timestamp.
