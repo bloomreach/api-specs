@@ -289,9 +289,11 @@ components:
       type: http
       scheme: basic
       description: |
-        HTTP Basic authentication for an API group with private access. Use the API Key ID as the username and the API Secret as the password, sent in the `Authorization` header:
+        HTTP Basic authentication with a private API key: the public key as the username and the private key as the password, sent in the `Authorization` header:
 
-        `Authorization: Basic base64(<API-Key-ID>:<API-Secret>)`
+        `Authorization: Basic base64(<public-key>:<private-key>)`
+
+        The API group needs the matching permission in the **Assets** tab of the group's permissions.
 
   parameters:
     ProjectToken:
