@@ -437,4 +437,4 @@ components:
     NotFound:
       description: The file or directory doesn't exist.
     TooManyRequests:
-      description: Too many requests for this project. Retry later with exponential backoff, and send the following requests at a slower rate.
+      description: Too many requests for this project. Send requests in sequence, not all at once. Retry later with exponential backoff, and send the next requests at a slower rate.
