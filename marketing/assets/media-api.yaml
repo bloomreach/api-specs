@@ -1,0 +1,440 @@
+openapi: 3.0.3
+info:
+  title: Media API
+  description: |
+    Upload, find, and update files in the **Asset manager** in {user.mkg}. This API is part of the Assets API.
+  version: 1.0.0
+
+servers:
+  - url: '{instance_base_url}'
+    description: Your instance
+    variables:
+      instance_base_url:
+        default: https://api.exponea.com
+        description: Base URL of your instance. It's typically `https://api.exponea.com`, but it can be a custom URL specific to your organization. Find it in **Project settings** > **Access management** > **API**.
+
+security:
+  - basicAuth: []
+
+tags:
+  - name: Files
+    description: |
+      Upload, find, and update files in the **Asset manager**.
+
+paths:
+  /data/v2/projects/{projectToken}/media/files:
+    get:
+      operationId: listFiles
+      tags:
+        - Files
+      summary: List or search files
+      description: |
+        Lists the files in a directory, or searches for files by name. Returns files only, not directories.
+
+        Without `name`, the endpoint lists the files in a directory. With `name`, it searches files by name, for example to check for a duplicate before you upload.
+
+        | Call | Returns |
+        |---|---|
+        | `?path=/Figma/Banners` | Files directly in the directory `Figma/Banners` |
+        | `?path=/Figma&recursive=true` | Files anywhere under `Figma` |
+        | `?name=banner` | Matching files across the whole project |
+        | `?name=banner&path=/Figma` | Matching files anywhere under `Figma` |
+        | `?name=banner&path=/Figma&recursive=false` | Matching files directly in `Figma` |
+
+        Without `path`, the directory is the root directory.
+
+        ### Paging
+
+        Lists are paged. Pass `next_cursor` from a response as `cursor` to get the next page, with the same filters. The last page has `next_cursor: null`. Items added while you page don't shift later pages.
+
+        Files are ordered by name, then ID. The order ignores letter case: `apple`, `Banner`, `banner2`, `Zebra`. Names that differ only in letter case, such as `Logo` and `logo`, are ordered by ID.
+
+        Only the first page (a request without `cursor`) contains `total`, the number of all matches for the filters. Later pages have `total: null`. To keep the total, store it from the first page.
+
+        ### Rate limits
+
+        Rate limits apply per project. A request must pass all the limits of its group.
+
+        - **Reads:** 20 per second and 600 per minute. All `GET` requests share this limit.
+        - **Recursive calls:** 2 per second and 60 per minute, in addition to the read limits. Recursive calls are requests with `recursive=true`, or with `name` and without `recursive=false`.
+
+        ### Authorization
+
+        - **Access type:** Private access
+        - **Permission required:** Assets → Get file list
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - name: path
+          in: query
+          description: |
+            The directory as a slash-separated path, such as `/Figma/Banners`. `/` is the root directory. Each part must match a directory name exactly, and matching is case-sensitive. Empty parts are ignored, so `Figma/Banners/` is the same directory. Returns `400` if a directory in the path doesn't exist.
+          schema:
+            type: string
+          example: /Figma/Banners
+        - name: name
+          in: query
+          description: A case-insensitive match on part of the name. At least 3 characters.
+          schema:
+            type: string
+            minLength: 3
+        - name: recursive
+          in: query
+          description: Include files in subdirectories. Defaults to `true` when `name` is set, otherwise `false`.
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/Archived'
+        - name: file_type
+          in: query
+          description: Filter by file type. Repeat the parameter to filter by more than one type, for example `?file_type=image&file_type=other`.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/FileType'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of files
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/FileListResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/File'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      operationId: uploadFile
+      tags:
+        - Files
+      summary: Upload a file
+      description: |
+        Uploads a new file, and optionally places it in a directory. Every call creates a new file. If the name is already used in the directory, the API adds a suffix, such as `logo (1).png`, so check the returned `name`. Retrying a failed upload can create a duplicate, so search for the file by name first.
+
+        ### File types and size limits
+
+        The accepted file types and size limits are the same as in the application:
+
+        | `file_type` | Formats | Maximum size |
+        |---|---|---|
+        | `image` | JPEG, PNG, GIF, WebP, AVIF, SVG | 2 MB |
+        | `other` | PDF, RTF, CSS, ICS, fonts (TTF, OTF, WOFF, WOFF2), documents (DOC, DOCX, ODT, XLS, XLSX, ODS, PPT, PPTX, ODP) | 5 MB |
+        | `vcard` | VCF | 2 MB |
+        | `video` | MP4, WebM, MKV | 20 MB |
+
+        The API detects the format from the content. If the `Content-Type` of the file part isn't `application/octet-stream`, it must match the content. Other formats return `400`.
+
+        ### Rate limits
+
+        Rate limits apply per project. Creating and updating files share one limit: 2 per second, 20 per minute, and 100 per hour.
+
+        ### Authorization
+
+        - **Access type:** Private access
+        - **Permission required:** Assets → Create file
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The file to upload.
+                data:
+                  type: string
+                  description: |
+                    A JSON object with the metadata. All of its fields are optional:
+
+                    - `name`: the file name. Defaults to the name of the uploaded file.
+                    - `description`: a description for the file.
+                    - `path`: the target directory as a path such as `Figma/Banners`. Defaults to the root directory. If a directory in the path doesn't exist, the request returns `400`, unless `create_directories` is `true`.
+                    - `create_directories`: set to `true` to create the missing directories in `path`. Defaults to `false`. You can only use it with `path`.
+
+                    The target directory can be archived. The file goes into it and isn't archived itself.
+
+                    Other form fields than `file` and `data` return `400`.
+                  example: '{"name": "hero-banner-q4.png", "path": "Figma/Banners", "create_directories": true}'
+      responses:
+        '201':
+          description: The created file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/File'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /data/v2/projects/{projectToken}/media/files/{file_id}:
+    get:
+      operationId: getFile
+      tags:
+        - Files
+      summary: Get a file
+      description: |
+        Returns a single file, including its public URL.
+
+        ### Rate limits
+
+        Rate limits apply per project. This request counts toward the read limits: 20 per second and 600 per minute, shared by all `GET` requests.
+
+        ### Authorization
+
+        - **Access type:** Private access
+        - **Permission required:** Assets → Get file
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '200':
+          description: The file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/File'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    patch:
+      operationId: updateFile
+      tags:
+        - Files
+      summary: Update a file
+      description: |
+        Replaces a file's content, changes its metadata, or both. Only the fields you send change. The ID and URL stay the same, so campaigns that use the file keep working. The new content must be the same file type.
+
+        ### Rate limits
+
+        Rate limits apply per project. Creating and updating files share one limit: 2 per second, 20 per minute, and 100 per hour.
+
+        ### Authorization
+
+        - **Access type:** Private access
+        - **Permission required:** Assets → Update file
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - $ref: '#/components/parameters/FileId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The new content.
+                data:
+                  type: string
+                  description: |
+                    A JSON object with these optional fields:
+
+                    - `name`: the file name. It must be unique in the directory.
+                    - `description`: a description for the file. Send `null` to clear it.
+
+                    Other form fields than `file` and `data` return `400`.
+                  example: '{"description": "Q4 hero banner"}'
+      responses:
+        '200':
+          description: The updated file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/File'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: |
+        HTTP Basic authentication for an API group with private access. Use the API Key ID as the username and the API Secret as the password, sent in the `Authorization` header:
+
+        `Authorization: Basic base64(<API-Key-ID>:<API-Secret>)`
+
+  parameters:
+    ProjectToken:
+      name: projectToken
+      in: path
+      required: true
+      description: Your project token. Find it in **Project settings** > **Access management** > **API**.
+      schema:
+        type: string
+    FileId:
+      name: file_id
+      in: path
+      required: true
+      description: The ID of the file.
+      schema:
+        type: string
+    Archived:
+      name: archived
+      in: query
+      description: |
+        `false` (default) returns items that aren't archived. `true` returns archived items only.
+
+        Only the item's own `archived` flag counts. An item in an archived directory isn't archived itself, so the default returns it, for example in a recursive listing or a search by name.
+      schema:
+        type: boolean
+        default: false
+    Limit:
+      name: limit
+      in: query
+      description: The number of items per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      description: |
+        The `next_cursor` from the previous page. It's opaque, so don't build or parse it. Returns `400` when you use it with different filters than the page it came from.
+      schema:
+        type: string
+
+  schemas:
+    FileType:
+      type: string
+      enum:
+        - image
+        - other
+        - video
+        - vcard
+      description: The API detects the type from the content. The upload accepts every type. See the upload endpoint for the formats and size limits.
+    FileVariant:
+      type: object
+      properties:
+        url:
+          type: string
+          description: The public CDN URL. It stays the same when you replace the content.
+        file_size:
+          type: integer
+          description: Size in bytes.
+        dimensions:
+          type: string
+          nullable: true
+          description: '`{width}x{height}` for bitmap images, otherwise `null`, also for SVG images.'
+    File:
+      type: object
+      properties:
+        id:
+          type: string
+          description: The file ID.
+        name:
+          type: string
+          description: The file name. It's unique within its directory, across files and directories.
+          example: hero-banner-q4.png
+        description:
+          type: string
+          nullable: true
+          description: The file description.
+        file_type:
+          $ref: '#/components/schemas/FileType'
+        mime_type:
+          type: string
+          description: The MIME type of the file.
+          example: image/png
+        variants:
+          type: object
+          properties:
+            original:
+              $ref: '#/components/schemas/FileVariant'
+            thumbnail:
+              allOf:
+                - $ref: '#/components/schemas/FileVariant'
+              nullable: true
+              description: Only bitmap images have a thumbnail. It's `null` for other files.
+        archived:
+          type: boolean
+          description: |
+            The file's own flag. A file in an archived directory isn't archived itself, so this stays `false`, although the file manager in the application shows such a file as archived.
+        created:
+          type: number
+          description: Unix timestamp.
+        edited:
+          type: number
+          nullable: true
+          description: Unix timestamp.
+    FileListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {}
+        total:
+          type: integer
+          nullable: true
+          description: |
+            The number of all matches for the filters, not only this page. Only the first page (a request without `cursor`) has it. It's `null` on later pages.
+        next_cursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. It's `null` on the last page.
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        errors:
+          type: object
+
+  responses:
+    BadRequest:
+      description: |
+        Invalid request. For example, a query parameter or form field that the endpoint doesn't accept, a directory that doesn't exist, or an unsupported file format. Query parameters that an endpoint doesn't accept return `400`, so a misspelled filter is never ignored.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: The API key is missing or invalid.
+    Forbidden:
+      description: The API group doesn't have the required permission.
+    NotFound:
+      description: The file or directory doesn't exist.
+    TooManyRequests:
+      description: Too many requests for this project. Retry later with exponential backoff, and send the following requests at a slower rate.
