@@ -1,0 +1,783 @@
+openapi: 3.0.3
+info:
+  title: Templates and blocks API
+  description: |
+    Create, find, and update HTML email templates and HTML blocks in the **Asset manager** in {user.mkg}. This API is part of the Assets API.
+
+    ### What the API shows
+
+    - **Templates**: only templates built in the HTML editor. The API doesn't return templates built in the BEE or Designer visual editor, and you can't update them through the API. Templates you create through the API are HTML-editor templates.
+    - **Blocks**: only HTML blocks. Legacy blocks (made before 2023) aren't listed, and reading or updating them returns `404`. Migrate a legacy block to the new HTML block in the application first.
+
+    ### Browser requests
+
+    Browser-based integrations, such as Figma or Canva plugins, can call the API from any origin. The responses of the endpoints have `Access-Control-Allow-Origin` with the request's origin. This includes errors such as `400`, `401`, `403`, `404`, `413`, `429`, `500`, and `503`. The API answers preflight (`OPTIONS`) requests with the methods of the URL and the `Authorization` and `Content-Type` headers. Preflight requests don't count toward the rate limits.
+  version: 1.0.0
+
+servers:
+  - url: '{instance_base_url}'
+    description: Your instance
+    variables:
+      instance_base_url:
+        default: https://api.exponea.com
+        description: Base URL of your instance. It's typically `https://api.exponea.com`, but it can be a custom URL specific to your organization. Find it in **Project settings** > **Access management** > **API**.
+
+security:
+  - basicAuth: []
+
+tags:
+  - name: Templates
+    description: |
+      Create, find, and update HTML email templates.
+  - name: Blocks
+    description: |
+      Create, find, and update HTML blocks.
+
+paths:
+  /data/v2/projects/{projectToken}/templates:
+    get:
+      operationId: listTemplates
+      tags:
+        - Templates
+      summary: List or search templates
+      description: |
+        Finds templates by name. List items don't include `html`.
+
+        ### Pagination
+
+        List endpoints return results in pages. Pass `next_cursor` from a response as `cursor` to get the next page, with the same filters. The last page has `next_cursor: null`. Items added while you page don't shift later pages.
+
+        The API orders items by name, then ID. The order ignores letter case: `apple`, `Banner`, `banner2`, `Zebra`. For names that differ only in letter case, such as `Logo` and `logo`, the API orders by ID.
+
+        Only the first page (a request without `cursor`) contains `total`, the number of all matches for the filters. Later pages have `total: null`.
+
+        ### Rate limits
+
+        Rate limits apply per project. Reads (list and get) share 20 requests per second and 600 per minute. Templates and blocks have separate budgets with the same limits.
+
+        ### Authorization
+
+        - **Access type**: private access
+        - **Permission required**: **Assets** > **Get template list**
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - name: name
+          in: query
+          description: A case-insensitive match on part of the template name. At least 3 characters.
+          schema:
+            type: string
+            minLength: 3
+        - name: archived
+          in: query
+          description: Defaults to `false`, which lists active templates only. `true` lists archived templates only.
+          schema:
+            type: boolean
+            default: false
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of templates, without `html`
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/TemplateListItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      operationId: createTemplate
+      tags:
+        - Templates
+      summary: Create a template
+      description: |
+        Saves an exported HTML design as a template that is ready for campaigns. The template opens in the HTML editor in the application.
+
+        ### Translations
+
+        `name`, `subject`, `preheader`, and `html` hold the template's default language. `translations` holds the other languages, keyed by the language code that the customer's `language` property uses, such as `de`.
+
+        - Each code must be one of the languages in the project settings. Otherwise the request returns `400` and lists the project's languages.
+        - Language codes ignore letter case. The API stores `DE` as the project settings spell it, and `de` and `DE` can't both be present.
+        - A language keeps its sender settings from the application. A new language gets the sender of the default language, like in the application: the integration, sender email, and sender name, or the sender profile. It doesn't get the reply-to address.
+
+        ### Size limits
+
+        - `name`: up to 255 characters.
+        - `subject` and `preheader`: up to 1,000 characters.
+        - `html`: up to 200,000 bytes in UTF-8, for each language. The API checks only the sent HTML.
+        - Request body: the API rejects a body larger than 2,000,000 bytes with `413` before it reads it.
+
+        ### Rate limits
+
+        Rate limits apply per project. Creating and updating templates share one limit: 2 requests per second, 20 per minute, and 100 per hour. Templates and blocks have separate budgets with the same limits.
+
+        ### Authorization
+
+        - **Access type**: private access
+        - **Permission required**: **Assets** > **Create template**
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - subject
+                - html
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  description: The API removes leading and trailing whitespace. It can't be blank.
+                subject:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+                  description: The email subject line. It can't be blank.
+                preheader:
+                  type: string
+                  nullable: true
+                  maxLength: 1000
+                  description: The preview text shown after the subject in the inbox. Defaults to `null`.
+                html:
+                  type: string
+                  minLength: 1
+                  description: It can't be blank. Up to 200,000 bytes in UTF-8.
+                translations:
+                  type: object
+                  default: {}
+                  description: The other languages, keyed by language code.
+                  additionalProperties:
+                    $ref: '#/components/schemas/TemplateTranslationInput'
+      responses:
+        '201':
+          description: The created template
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          description: |
+            Validation error. The `errors` object has one of two shapes:
+
+            - **Invalid Jinja syntax**: `errors.code` is `InvalidJinjaError` when `html`, `subject`, or `preheader` has invalid Jinja syntax. `errors.variables.field` names the field, such as `html` or `translations.de.html`. `errors.variables.detail` gives the parser message with the line.
+            - **Other errors**: a map of field paths to messages, such as `errors.html` when the HTML uses a variable the template can't know, or `errors["translations.de.html"]` for a translation. Body fields that the endpoint doesn't accept are listed in one message, for example `{"errors": {"_global": ["Unknown fields: tags"]}}`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/RequestBodyTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /data/v2/projects/{projectToken}/templates/{template_id}:
+    get:
+      operationId: getTemplate
+      tags:
+        - Templates
+      summary: Get a template
+      description: |
+        Reads a template, including its HTML.
+
+        ### Rate limits
+
+        Rate limits apply per project. Reads (list and get) share 20 requests per second and 600 per minute.
+
+        ### Authorization
+
+        - **Access type**: private access
+        - **Permission required**: **Assets** > **Get template**
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - $ref: '#/components/parameters/TemplateId'
+      responses:
+        '200':
+          description: The template
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    patch:
+      operationId: updateTemplate
+      tags:
+        - Templates
+      summary: Update a template
+      description: |
+        Replaces the HTML in place, or changes the name, subject, preheader, or translations. Only the fields you send change. The ID stays the same.
+
+        Sending `translations` replaces all other languages, like a save in the application. The API removes languages you leave out, and `{}` removes all of them. The rules for language codes, sender settings, and size limits are the same as in Create a template.
+
+        ### Rate limits
+
+        Rate limits apply per project. Creating and updating templates share one limit: 2 requests per second, 20 per minute, and 100 per hour.
+
+        Some templates have a setting that the API doesn't write and that isn't valid, for example after a change in the application. For such a template, an update returns `400` with `{"errors": {"_global": ["The item has settings that are not valid. Fix them in the application."]}}`.
+
+        ### Authorization
+
+        - **Access type**: private access
+        - **Permission required**: **Assets** > **Update template**
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  description: The API removes leading and trailing whitespace. It can't be blank.
+                subject:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+                  description: It can't be blank.
+                preheader:
+                  type: string
+                  nullable: true
+                  maxLength: 1000
+                  description: Send `null` to clear it.
+                html:
+                  type: string
+                  minLength: 1
+                  description: It can't be blank. Up to 200,000 bytes in UTF-8.
+                translations:
+                  type: object
+                  description: Replaces all other languages. `{}` removes all of them.
+                  additionalProperties:
+                    $ref: '#/components/schemas/TemplateTranslationInput'
+      responses:
+        '200':
+          description: The updated template
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          description: Validation error. The errors are the same as for Create a template.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/RequestBodyTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /data/v2/projects/{projectToken}/blocks:
+    get:
+      operationId: listBlocks
+      tags:
+        - Blocks
+      summary: List or search blocks
+      description: |
+        Finds blocks by name. List items don't include `html`. Paging and ordering work the same as in List or search templates.
+
+        ### Rate limits
+
+        Rate limits apply per project. Reads (list and get) share 20 requests per second and 600 per minute. Templates and blocks have separate budgets with the same limits.
+
+        ### Authorization
+
+        - **Access type**: private access
+        - **Permission required**: **Assets** > **Get block list**
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - name: name
+          in: query
+          description: A case-insensitive match on part of the block name. At least 3 characters.
+          schema:
+            type: string
+            minLength: 3
+        - name: archived
+          in: query
+          description: Defaults to `false`, which lists active blocks only. `true` lists archived blocks only.
+          schema:
+            type: boolean
+            default: false
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of blocks, without `html`
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/BlockListItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      operationId: createBlock
+      tags:
+        - Blocks
+      summary: Create a block
+      description: |
+        Saves HTML as a new block without parameters, with optional other languages.
+
+        ### Translations and parameters
+
+        - `translations` holds the other languages, keyed by language code. Each language has only `html`. A block can have up to 50 languages of the project settings, and the API stores the language codes in lower case, like the application.
+        - The API doesn't expose block parameters. It validates the HTML of all languages against the parameters a block defines. Blocks you create through the API have no parameters, so a parameter in the HTML returns `UnknownBlockParameter`.
+
+        ### Size limits
+
+        - `html`: up to 614,400 characters for each language. The 200,000-byte limit of templates doesn't apply.
+        - Request body: the API rejects a body larger than 2,000,000 bytes with `413` before it reads it. A block with many large languages doesn't fit.
+
+        ### Rate limits
+
+        Rate limits apply per project. Creating and updating blocks share one limit: 2 requests per second, 20 per minute, and 100 per hour. Templates and blocks have separate budgets with the same limits.
+
+        ### Authorization
+
+        - **Access type**: private access
+        - **Permission required**: **Assets** > **Create block**
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - html
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  description: The API removes leading and trailing whitespace. It can't be blank.
+                html:
+                  type: string
+                  minLength: 1
+                  description: It can't be blank.
+                translations:
+                  type: object
+                  default: {}
+                  description: The other languages, keyed by language code.
+                  additionalProperties:
+                    $ref: '#/components/schemas/BlockTranslationInput'
+      responses:
+        '201':
+          description: The created block
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Block'
+        '400':
+          description: |
+            Validation error. The `errors` object has one of two shapes:
+
+            - **Jinja or parameter errors**: `errors.code` is `InvalidJinjaError` for invalid Jinja syntax, or `UnknownBlockParameter` when the HTML of any language uses a parameter (`params.x`). `errors.variables.parameters` lists the names.
+            - **Other errors**: a map of field paths to messages, such as `errors.html` when the HTML uses a variable the block can't know, or `errors["translations.de.html"]` for a translation. Body fields that the endpoint doesn't accept are listed in one message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/RequestBodyTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /data/v2/projects/{projectToken}/blocks/{block_id}:
+    get:
+      operationId: getBlock
+      tags:
+        - Blocks
+      summary: Get a block
+      description: |
+        Reads a block, including its HTML. The response doesn't include block parameters.
+
+        ### Rate limits
+
+        Rate limits apply per project. Reads (list and get) share 20 requests per second and 600 per minute.
+
+        ### Authorization
+
+        - **Access type**: private access
+        - **Permission required**: **Assets** > **Get block**
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - $ref: '#/components/parameters/BlockId'
+      responses:
+        '200':
+          description: The block
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Block'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    patch:
+      operationId: updateBlock
+      tags:
+        - Blocks
+      summary: Update a block
+      description: |
+        Replaces the HTML in place, or changes the name or translations. Only the fields you send change. The HTML of all languages together must use every parameter the block defines, and no other parameter. A parameter that the HTML uses but the block doesn't define returns `UnknownBlockParameter`. A defined parameter that the new HTML no longer uses returns `UnusedBlockParameter`.
+
+        Sending `translations` replaces all other languages, like a save in the application. The API removes languages you leave out, and `{}` removes all of them.
+
+        ### Rate limits
+
+        Rate limits apply per project. Creating and updating blocks share one limit: 2 requests per second, 20 per minute, and 100 per hour.
+
+        ### Authorization
+
+        - **Access type**: private access
+        - **Permission required**: **Assets** > **Update block**
+      parameters:
+        - $ref: '#/components/parameters/ProjectToken'
+        - $ref: '#/components/parameters/BlockId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  description: The API removes leading and trailing whitespace. It can't be blank.
+                html:
+                  type: string
+                  minLength: 1
+                  description: It can't be blank.
+                translations:
+                  type: object
+                  description: Replaces all other languages. `{}` removes all of them.
+                  additionalProperties:
+                    $ref: '#/components/schemas/BlockTranslationInput'
+      responses:
+        '200':
+          description: The updated block
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Block'
+        '400':
+          description: |
+            Validation error. `errors.code` is `InvalidJinjaError`, `UnknownBlockParameter`, or `UnusedBlockParameter`. `errors.variables.parameters` lists the parameter names. Other validation errors map the field name to messages. See Create a block.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/RequestBodyTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: |
+        HTTP Basic authentication with a private API key. Use the public key as the username and the private key as the password, sent in the `Authorization` header:
+
+        `Authorization: Basic base64(<public-key>:<private-key>)`
+
+        The API group needs the matching permission in the **Assets** tab of the group's permissions. Each endpoint has its own permission, and templates and blocks have separate permissions.
+
+  parameters:
+    ProjectToken:
+      name: projectToken
+      in: path
+      required: true
+      description: Your project token. Find it in **Project settings** > **Access management** > **API**.
+      schema:
+        type: string
+    TemplateId:
+      name: template_id
+      in: path
+      required: true
+      description: The ID of the template.
+      schema:
+        type: string
+    BlockId:
+      name: block_id
+      in: path
+      required: true
+      description: The ID of the block.
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      description: The number of items per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      description: The `next_cursor` from the previous page.
+      schema:
+        type: string
+
+  schemas:
+    TemplateListItem:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        subject:
+          type: string
+        preheader:
+          type: string
+          nullable: true
+        translations:
+          type: object
+          description: The other languages by language code, without `html` in list items.
+          additionalProperties:
+            $ref: '#/components/schemas/TemplateTranslationListItem'
+        archived:
+          type: boolean
+          description: Whether the template is archived in the application. It's read-only.
+        external_id:
+          type: string
+          nullable: true
+          description: Reserved. Always `null`.
+        created:
+          type: number
+          description: Unix seconds.
+        edited:
+          type: number
+          description: Unix seconds. The last change to content or metadata.
+    Template:
+      allOf:
+        - $ref: '#/components/schemas/TemplateListItem'
+        - type: object
+          properties:
+            html:
+              type: string
+            translations:
+              type: object
+              description: The other languages by language code.
+              additionalProperties:
+                $ref: '#/components/schemas/TemplateTranslation'
+    TemplateTranslationListItem:
+      type: object
+      properties:
+        subject:
+          type: string
+        preheader:
+          type: string
+          nullable: true
+    TemplateTranslation:
+      allOf:
+        - $ref: '#/components/schemas/TemplateTranslationListItem'
+        - type: object
+          properties:
+            html:
+              type: string
+    TemplateTranslationInput:
+      type: object
+      required:
+        - subject
+        - html
+      properties:
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: It can't be blank.
+        preheader:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: Defaults to `null`.
+        html:
+          type: string
+          minLength: 1
+          description: It can't be blank. Up to 200,000 bytes in UTF-8.
+    BlockListItem:
+      type: object
+      description: The same as a template list item, without `subject` and `preheader`.
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        translations:
+          type: object
+          description: The other languages by language code, as empty objects in list items.
+          additionalProperties:
+            type: object
+        archived:
+          type: boolean
+          description: Whether the block is archived in the application. It's read-only.
+        external_id:
+          type: string
+          nullable: true
+          description: Reserved. Always `null`.
+        created:
+          type: number
+          description: Unix seconds.
+        edited:
+          type: number
+          description: Unix seconds.
+    Block:
+      allOf:
+        - $ref: '#/components/schemas/BlockListItem'
+        - type: object
+          properties:
+            html:
+              type: string
+            translations:
+              type: object
+              description: The other languages by language code.
+              additionalProperties:
+                $ref: '#/components/schemas/BlockTranslation'
+    BlockTranslation:
+      type: object
+      properties:
+        html:
+          type: string
+    BlockTranslationInput:
+      type: object
+      required:
+        - html
+      properties:
+        html:
+          type: string
+          minLength: 1
+          description: It can't be blank.
+    ListResponse:
+      type: object
+      properties:
+        total:
+          type: integer
+          nullable: true
+          description: |
+            The number of all matches for the filters, not only this page. Only the first page (a request without `cursor`) has it. It's `null` on later pages.
+        next_cursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` to get the next page. It's `null` on the last page.
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        errors:
+          description: Either a map of field names to messages, or an object with `code`, `message`, and `variables`.
+          oneOf:
+            - type: object
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+            - type: object
+              properties:
+                code:
+                  type: string
+                message:
+                  type: string
+                variables:
+                  type: object
+
+  responses:
+    BadRequest:
+      description: |
+        Invalid parameters. Query parameters that an endpoint doesn't accept return `400`, so a misspelled filter is never ignored.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: The credentials are missing or wrong, or you used a public key.
+    Forbidden:
+      description: The API group doesn't have the permission the method needs.
+    NotFound:
+      description: The ID wasn't found in the project, the template isn't an HTML-editor template, or the block is a legacy block.
+    RequestBodyTooLarge:
+      description: |
+        The request body is larger than 2,000,000 bytes. `errors.code` is `RequestBodyTooLargeError`, and `errors.variables.limit` gives the limit in bytes.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: Rate limit exceeded. See the `Retry-After` header.
